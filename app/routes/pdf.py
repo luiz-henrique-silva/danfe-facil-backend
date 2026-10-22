@@ -51,6 +51,7 @@ async def _get_plan(user_id: str, db: AsyncSession) -> tuple[str, bool]:
 async def upload_and_process(
     file: UploadFile = File(...),
     page_size: str = Query("100x150", pattern="^(100x150|auto|a4)$"),
+    mode: str = Query("unify", pattern="^(unify|convert)$"),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -73,7 +74,7 @@ async def upload_and_process(
         raise HTTPException(status_code=400, detail="Arquivo vazio")
 
     try:
-        result = process_pdf(data, page_size)
+        result = process_pdf(data, page_size, mode)
     except PdfProcessError as exc:
         history = ProcessHistory(
             user_id=user.id,
@@ -95,7 +96,9 @@ async def upload_and_process(
     db.add(history)
     await db.commit()
 
-    out_name = file.filename.rsplit(".", 1)[0] + "_DANFE.pdf"
+    out_name = file.filename.rsplit(".", 1)[0] + (
+        "_etiqueta.pdf" if mode == "convert" else "_DANFE.pdf"
+    )
 
     return Response(
         content=result["output_data"],
@@ -106,6 +109,7 @@ async def upload_and_process(
             "X-Pages-Used": str(result["pages_used"]),
             "X-Pages-Generated": str(result["pages_generated"]),
             "X-Scale": str(round(result["scale"], 4)),
+            "X-Mode": mode,
         },
     )
 

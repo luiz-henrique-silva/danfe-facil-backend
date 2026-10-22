@@ -147,6 +147,53 @@ def _compose(data: bytes, width_mm=0, height_mm=0, compact_danfe=True):
         src.close()
 
 
+def _compose_convert(data: bytes, width_mm=100.0, height_mm=150.0):
+    """Converte CADA página do PDF de entrada em UMA página de saída 10x15.
+
+    Diferente do modo de unificação (que pareia 2 páginas em 1), aqui não há
+    pareamento nem recorte de DANFE: cada página é escalada para preencher a
+    etiqueta 100x150mm. Um PDF de 10 páginas gera 10 etiquetas.
+    """
+    src = pymupdf.open("pdf", data)
+    out_buffer = io.BytesIO()
+    try:
+        page_count = src.page_count
+        if page_count == 0:
+            raise PdfProcessError("O PDF está vazio (não possui páginas).")
+
+        if width_mm <= 0 or height_mm <= 0:
+            width_mm, height_mm = 100.0, 150.0
+
+        out_w = width_mm * PT_PER_MM
+        out_h = height_mm * PT_PER_MM
+
+        out = pymupdf.open()
+        scales = []
+        for pno in range(page_count):
+            rect = src[pno].rect
+            page = out.new_page(width=out_w, height=out_h)
+            page.show_pdf_page(
+                pymupdf.Rect(0, 0, out_w, out_h),
+                src,
+                pno,
+                keep_proportion=False,
+            )
+            scales.append(min(out_w / rect.width, out_h / rect.height))
+
+        out.set_metadata(
+            {
+                "title": "DANFEpro - PDF convertido",
+                "producer": "DANFEpro SaaS",
+                "creator": "DANFEpro",
+            }
+        )
+
+        out.save(out_buffer, garbage=3, deflate=True)
+        return page_count, page_count, min(scales), out_buffer.getvalue()
+    finally:
+        src.close()
+
+
 def _extract_page_text(doc, page_no) -> str:
     return doc[page_no].get_text("text")
 
@@ -203,8 +250,40 @@ def _compare_integrity(input_data: bytes, output_data: bytes, used_pages: int, o
     return warnings
 
 
-def process_pdf(data: bytes, page_size: str = DEFAULT_PAGE_SIZE) -> dict:
-    """Processa os bytes de um PDF e retorna dict com resultado + validações."""
+def _compare_integrity_convert(input_data: bytes, output_data: bytes) -> list:
+    """Valida, página a página, que os dados da origem estão na etiqueta gerada."""
+    warnings = []
+    try:
+        src_doc = pymupdf.open("pdf", input_data)
+        out_doc = pymupdf.open("pdf", output_data)
+        try:
+            n = min(src_doc.page_count, out_doc.page_count)
+            for i in range(n):
+                src_text = _extract_page_text(src_doc, i)
+                out_text = _extract_page_text(out_doc, i)
+                if not out_text.strip():
+                    warnings.append(
+                        "Não foi possível extrair texto de segurança da página "
+                        f"{i + 1} do PDF gerado."
+                    )
+                    continue
+                warnings.extend(_check_pair(src_text, out_text, i))
+        finally:
+            src_doc.close()
+            out_doc.close()
+    except Exception as exc:
+        warnings.append(f"Falha ao validar integridade: {exc}")
+    return warnings
+
+
+def process_pdf(
+    data: bytes, page_size: str = DEFAULT_PAGE_SIZE, mode: str = "unify"
+) -> dict:
+    """Processa os bytes de um PDF e retorna dict com resultado + validações.
+
+    mode="unify"   -> pareia etiqueta + DANFE (2 páginas em 1)
+    mode="convert" -> cada página vira uma etiqueta 100x150mm
+    """
     warnings = []
     try:
         doc = pymupdf.open("pdf", data)
@@ -217,6 +296,35 @@ def process_pdf(data: bytes, page_size: str = DEFAULT_PAGE_SIZE) -> dict:
         raise PdfProcessError("O PDF está vazio (não possui páginas).")
 
     size = PAGE_SIZES.get(page_size, PAGE_SIZES[DEFAULT_PAGE_SIZE])
+
+    if mode == "convert":
+        try:
+            used, output_pages, scale, output_data = _compose_convert(
+                data, size["width_mm"], size["height_mm"]
+            )
+        except PdfProcessError:
+            raise
+        except Exception as exc:
+            raise PdfProcessError(f"Erro ao processar o PDF: {exc}")
+
+        warnings.extend(_compare_integrity_convert(data, output_data))
+
+        if scale < WARN_LOW_SCALE:
+            warnings.append(
+                f"Para caber na etiqueta, o conteúdo foi reduzido a "
+                f"{scale * 100:.0f}% do tamanho original. "
+                "Se houver dificuldade para ler o código de barras, imprima em A4."
+            )
+
+        return {
+            "ok": True,
+            "output_data": output_data,
+            "pages_used": used,
+            "pages_generated": output_pages,
+            "scale": scale,
+            "warnings": warnings,
+            "mode": "convert",
+        }
 
     try:
         used, output_pages, scale, output_data = _compose(
@@ -249,4 +357,5 @@ def process_pdf(data: bytes, page_size: str = DEFAULT_PAGE_SIZE) -> dict:
         "pages_generated": output_pages,
         "scale": scale,
         "warnings": warnings,
+        "mode": "unify",
     }
