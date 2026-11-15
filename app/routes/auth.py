@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -113,6 +113,11 @@ async def google_callback(code: str, state: str | None = None, db: AsyncSession 
             user.name = info.get("name")
         await db.commit()
 
+    # registra login
+    user.last_login = datetime.now(timezone.utc)
+    user.login_count = (user.login_count or 0) + 1
+    await db.commit()
+
     access_token = create_token(user.id, "access", timedelta(minutes=30))
     refresh_token = create_token(user.id, "refresh", timedelta(days=7))
 
@@ -169,6 +174,10 @@ async def login(data: LoginRequest, db: AsyncSession = Depends(get_db)):
         raise HTTPException(status_code=401, detail="Email ou senha incorretos")
     if not user.is_active:
         raise HTTPException(status_code=403, detail="Conta desativada")
+
+    user.last_login = datetime.now(timezone.utc)
+    user.login_count = (user.login_count or 0) + 1
+    await db.commit()
 
     access_token = create_token(user.id, "access", timedelta(minutes=30))
     refresh_token = create_token(user.id, "refresh", timedelta(days=7))

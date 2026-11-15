@@ -48,6 +48,18 @@ async def on_startup():
                 "ADD COLUMN IF NOT EXISTS pages_generated INTEGER DEFAULT 0"
             )
         )
+        await conn.execute(
+            text(
+                "ALTER TABLE users "
+                "ADD COLUMN IF NOT EXISTS last_login TIMESTAMPTZ"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE users "
+                "ADD COLUMN IF NOT EXISTS login_count INTEGER DEFAULT 0"
+            )
+        )
 
 
 @app.middleware("http")
