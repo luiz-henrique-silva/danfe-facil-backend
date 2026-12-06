@@ -103,12 +103,9 @@ async def create_checkout(data: CheckoutRequest, user: User = Depends(get_curren
         sub.stripe_customer_id = customer.id
         await db.commit()
 
-    payment_methods = ["card", "pix"] if settings.STRIPE_ENABLE_PIX else ["card"]
-
     try:
         session = stripe.checkout.Session.create(
             customer=sub.stripe_customer_id,
-            payment_method_types=payment_methods,
             line_items=[{"price": price_id, "quantity": 1}],
             mode="subscription",
             success_url=f"{settings.APP_URL}/dashboard?checkout=success",
@@ -118,29 +115,10 @@ async def create_checkout(data: CheckoutRequest, user: User = Depends(get_curren
         )
     except stripe.error.StripeError as exc:
         logger.error("Stripe checkout failed for user %s: %s", user.id, exc)
-        if settings.STRIPE_ENABLE_PIX:
-            try:
-                session = stripe.checkout.Session.create(
-                    customer=sub.stripe_customer_id,
-                    payment_method_types=["card"],
-                    line_items=[{"price": price_id, "quantity": 1}],
-                    mode="subscription",
-                    success_url=f"{settings.APP_URL}/dashboard?checkout=success",
-                    cancel_url=f"{settings.APP_URL}/dashboard?checkout=cancel",
-                    client_reference_id=user.id,
-                    metadata={"user_id": user.id, "plan": data.plan},
-                )
-            except stripe.error.StripeError as exc2:
-                logger.error("Stripe checkout (card-only) also failed: %s", exc2)
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"N?o foi poss?vel iniciar o pagamento: {exc2.user_message or str(exc2)}",
-                )
-        else:
-            raise HTTPException(
-                status_code=400,
-                detail=f"N?o foi poss?vel iniciar o pagamento: {exc.user_message or str(exc)}",
-            )
+        raise HTTPException(
+            status_code=400,
+            detail=f"N?o foi poss?vel iniciar o pagamento: {exc.user_message or str(exc)}",
+        )
 
     return CheckoutResponse(url=session.url)
 
