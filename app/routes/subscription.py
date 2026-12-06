@@ -141,11 +141,6 @@ async def create_checkout(data: CheckoutRequest, user: User = Depends(get_curren
                 status_code=400,
                 detail=f"N?o foi poss?vel iniciar o pagamento: {exc.user_message or str(exc)}",
             )
-        else:
-            raise HTTPException(
-                status_code=400,
-                detail="Não foi possível iniciar o pagamento. Verifique a configuração do Stripe.",
-            )
 
     return CheckoutResponse(url=session.url)
 
